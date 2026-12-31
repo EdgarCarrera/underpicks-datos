@@ -1,0 +1,43 @@
+name: NFL y NBA en vivo
+on:
+  schedule:
+    - cron: "4,14,27,37,47,57 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [data/**, .github/workflows/vivo.yml]
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: vivo
+jobs:
+  vivo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EdgarCarrera/underpicks-app
+          token: ${{ secrets.APP_TOKEN }}
+          persist-credentials: false
+      - name: Seguir los partidos
+        env:
+          BDL_KEY: ${{ secrets.BDL_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          B="https://raw.githubusercontent.com/${{ github.repository }}"
+          curl -sf "$B/datos/data/nfl.json" -o nfl.json
+          curl -sf "$B/datos/data/nba.json" -o nba.json
+          for l in epl laliga seriea bundesliga ligue1 ligamx champions; do curl -sf "$B/datos/data/$l.json" -o $l.json || true; done
+          mkdir -p v; curl -sf "$B/vivo/vivo.json" -o v/vivo.json || rm -f v/vivo.json
+          curl -sf "$B/vivo/nba.json" -o v/nba.json || rm -f v/nba.json
+          curl -sf "$B/vivo/fut.json" -o v/fut.json || rm -f v/fut.json
+          export ESPERA=1
+          python3 -u vivo.py
+      - name: Seguir en otra corrida
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: if [ -f sigue ]; then gh workflow run vivo.yml -R ${{ github.repository }}; fi

@@ -1,0 +1,70 @@
+name: Revisión diaria
+on:
+  schedule:
+    - cron: "37 14 * * *" # 8:37 a.m. en Monterrey
+  workflow_run: # respaldo, porque el horario de GitHub se atrasa
+    workflows: [Datos de Under Picks]
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/revision.yml]
+permissions:
+  contents: read
+  issues: write
+  actions: read
+concurrency:
+  group: revision
+jobs:
+  revision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - name: Una vez al día, después de las 8:30 a.m.
+        id: toca
+        run: |
+          if [ "${{ github.event_name }}" = workflow_dispatch ] || [ "${{ github.event_name }}" = push ]; then echo si=1 >> "$GITHUB_OUTPUT"; exit 0; fi
+          HOY=$(TZ=America/Monterrey date +%F); H=$(TZ=America/Monterrey date +%H%M)
+          if [ "$((10#$H))" -lt 830 ]; then echo "Todavía no"; exit 0; fi
+          U=$(gh api "repos/$R/issues?state=all&labels=revision&per_page=1" --jq '.[0].body // ""' | grep -o 'dia:[0-9-]*' | cut -c5- || true)
+          [ "$U" = "$HOY" ] && echo "Ya se revisó hoy" || echo si=1 >> "$GITHUB_OUTPUT"
+      - if: steps.toca.outputs.si
+        uses: actions/checkout@v4
+        with:
+          repository: EdgarCarrera/underpicks-app
+          token: ${{ secrets.APP_TOKEN }}
+          persist-credentials: false
+      - if: steps.toca.outputs.si
+        name: Preparar la app con los datos de hoy
+        run: |
+          git fetch --depth 1 https://github.com/${{ github.repository }} datos && git archive FETCH_HEAD data | tar -x -C app
+          git clone -q --depth 1 -b main https://github.com/${{ github.repository }} ../pub
+          cp ../pub/data/notas.json ../pub/data/tipsters.json app/data/
+          echo '{"u":""}' > app/data/origen.json
+          git fetch --depth 1 https://github.com/${{ github.repository }} registro && git show FETCH_HEAD:registro.json > registro.json || true
+      - if: steps.toca.outputs.si
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: steps.toca.outputs.si
+        run: pip install -q playwright && playwright install --with-deps chromium-headless-shell
+      - if: steps.toca.outputs.si
+        id: rev
+        name: Revisar
+        run: python revision.py app salida.md registro.json
+      - if: steps.toca.outputs.si
+        name: Avisar
+        run: |
+          printf '\n<!-- dia:%s -->\n' "$(TZ=America/Monterrey date +%F)" >> salida.md
+          gh label create revision -R "$R" --color 2fd17c --force >/dev/null || true
+          N=$(gh api "repos/$R/issues?state=all&labels=revision&per_page=1" --jq '.[0].number // ""')
+          if [ -z "$N" ]; then N=$(gh issue create -R "$R" -t "Revisión diaria de Under Picks" -l revision -F salida.md | grep -o '[0-9]*$'); [ "${{ steps.rev.outputs.fallas }}" = 0 ] && gh issue close "$N" -R "$R"; exit 0; fi
+          E=$(gh api "repos/$R/issues/$N" --jq .state)
+          gh issue edit "$N" -R "$R" -F salida.md
+          if [ "${{ steps.rev.outputs.fallas }}" != 0 ]; then
+            [ "$E" = closed ] && gh issue reopen "$N" -R "$R"
+            gh issue comment "$N" -R "$R" -F salida.md
+          elif [ "$E" = open ]; then gh issue close "$N" -R "$R" -c "Ya cargó todo bien."; fi

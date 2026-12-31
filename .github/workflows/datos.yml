@@ -1,0 +1,42 @@
+name: Datos de Under Picks
+on:
+  schedule:
+    - cron: "23 */2 * * *" # cada dos horas
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [data/**, .github/workflows/datos.yml]
+permissions:
+  contents: write
+concurrency:
+  group: datos
+jobs:
+  datos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EdgarCarrera/underpicks-app
+          token: ${{ secrets.APP_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pandas pyarrow
+      - name: Partir de los datos anteriores
+        run: |
+          mkdir -p out/data
+          if git fetch --depth 1 https://github.com/${{ github.repository }} datos; then git archive FETCH_HEAD data | tar -x -C out; fi
+      - name: Bajar datos nuevos
+        run: bash correr.sh
+      - name: Guardar
+        run: |
+          cd out
+          date -u '+{"t":"%FT%H:%MZ"}' > data/v.json
+          git init -q -b datos
+          git config user.name "under-picks"
+          git config user.email "under-picks@users.noreply.github.com"
+          git add data
+          git commit -q -m "Datos $(date -u +%FT%H:%MZ)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" datos

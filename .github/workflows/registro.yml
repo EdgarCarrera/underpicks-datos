@@ -1,0 +1,46 @@
+name: Registro de picks
+on:
+  schedule:
+    - cron: "47 * * * *" # cada hora
+  workflow_dispatch:
+  workflow_run: # el horario de GitHub se atrasa: tambien corre cada vez que hay datos nuevos
+    workflows: [Datos de Under Picks]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: [.github/workflows/registro.yml]
+permissions:
+  contents: write
+concurrency:
+  group: registro
+jobs:
+  registro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EdgarCarrera/underpicks-app
+          token: ${{ secrets.APP_TOKEN }}
+          persist-credentials: false
+      - name: Preparar la app con los datos nuevos
+        run: |
+          git fetch --depth 1 https://github.com/${{ github.repository }} datos && git archive FETCH_HEAD data | tar -x -C app
+          git clone -q --depth 1 -b main https://github.com/${{ github.repository }} ../pub && cp -n ../pub/data/*.json app/data/ || true
+          echo '{"u":""}' > app/data/origen.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q playwright && playwright install --with-deps chromium-headless-shell
+      - name: Registrar
+        run: |
+          U="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads "$U" registro; then git clone -q -b registro "$U" ../reg
+          else git init -q -b registro ../reg; git -C ../reg remote add origin "$U"; fi
+          python registro.py app ../reg/registro.json
+          python momios_hist.py app/data/momios.json ../reg || true
+          cd ../reg
+          git config user.name "under-picks"
+          git config user.email "under-picks@users.noreply.github.com"
+          git add registro.json; git add cuotas-*.json 2>/dev/null || true
+          git diff --cached --quiet || { git commit -q -m "Picks $(date -u +%FT%H:%MZ)"; git push -q origin registro; }
