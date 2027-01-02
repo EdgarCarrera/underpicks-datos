@@ -22,6 +22,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       R: ${{ github.repository }}
+      LINEAS: ${{ secrets.LINEAS_KEY != '' && '1' || '' }}
     steps:
       - name: Una vez al día, después de las 8:30 a.m.
         id: toca

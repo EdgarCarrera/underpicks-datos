@@ -29,6 +29,8 @@ jobs:
           mkdir -p out/data
           if git fetch --depth 1 https://github.com/${{ github.repository }} datos; then git archive FETCH_HEAD data | tar -x -C out; fi
       - name: Bajar datos nuevos
+        env:
+          LINEAS_KEY: ${{ secrets.LINEAS_KEY }}
         run: bash correr.sh
       - name: Guardar
         run: |
